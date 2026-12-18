@@ -28,3 +28,5 @@ bool perfect_hash_build(PerfectHashTable *table, uint32_t *keys, size_t key_coun
                             size_t p);
 bool perfect_hash_contains(PerfectHashTable *table, uint32_t key);
 void perfect_hash_destroy(PerfectHashTable *table);
+bool perfect_hash_count_collisions(uint32_t *keys, size_t n, uint32_t p,
+                                   size_t *first, size_t *retries);

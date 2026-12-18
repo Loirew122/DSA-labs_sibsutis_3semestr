@@ -8,10 +8,12 @@
 void exp1();
 static int exp2_main(void);
 static int exp2_build(uint32_t key_count);
+static int exp3_main(void);
 
 int main(void) {
     exp1();
-    return exp2_main();
+    if (exp2_main() != 0) return 1;
+    return exp3_main();
 }
 
 void exp1(){
@@ -182,4 +184,79 @@ static int exp2_build(uint32_t key_count){
     hash_table_destroy(&universal_table);
     free(keys);
     return found_ok && misses_ok ? 0 : 1;
+}
+
+static bool exp3_trial(uint32_t *keys, uint32_t n, unsigned seed, uint64_t totals[4]){
+    const uint32_t p = 200003;
+    srand(seed);
+    uint32_t a, b;
+    hash_choose_parameters(&a, &b, p);
+    HashTable table = {0};
+    PerfectHashTable fks = {0};
+    size_t chains = 0, first = 0, retries = 0;
+    bool ok = false;
+    if (!hash_table_init(&table, n, a, b, p)) return false;
+    for (uint32_t i = 0; i<n; i++){
+        if (!hash_table_insert(&table, keys[i])) goto cleanup;
+        chains += table.buckets[universal_hash_index(keys[i], a, b, p, n)]->next != NULL;
+    }
+
+    // Обе таблицы начинают с одинаковых коэффициентов.
+    srand(seed);
+    if (!perfect_hash_count_collisions(keys, n, p, &first, &retries)) goto cleanup;
+
+    // Повторяем тот же подбор и проверяем фактическое размещение ключей.
+    srand(seed);
+    if (!perfect_hash_build(&fks, keys, n, p)) goto cleanup;
+    size_t occupied = 0;
+    for (size_t i = 0; i<n; i++){
+        const PerfectHashBucket *bucket = &fks.buckets[i];
+        for (size_t j = 0; j<bucket->slots_count; j++){
+            occupied += bucket->slots[j] != p;
+        }
+        if (!perfect_hash_contains(&fks, keys[i])) goto cleanup;
+    }
+    totals[0] += chains;
+    totals[1] += first;
+    totals[2] += retries;
+    totals[3] += n - occupied;
+    ok = true;
+
+cleanup:
+    perfect_hash_destroy(&fks);
+    hash_table_destroy(&table);
+    return ok;
+}
+
+static int exp3_build(FILE *out, uint32_t n){
+    const unsigned runs = 100;
+    uint64_t totals[4] = {0};
+    uint32_t *keys = malloc(n * sizeof *keys);
+    if (keys == NULL) return 1;
+    for (uint32_t i = 0; i<n; i++) keys[i] = i;
+    for (unsigned seed = 1; seed<=runs; seed++){
+        if (!exp3_trial(keys, n, seed, totals)){
+            free(keys);
+            return 1;
+        }
+    }
+    free(keys);
+    return fprintf(out, "%" PRIu32 " %.2f %.2f %.2f %.2f\n", n,
+                   (double)totals[0] / runs, (double)totals[1] / runs,
+                   (double)totals[2] / runs, (double)totals[3] / runs) < 0;
+}
+
+static int exp3_main(void){
+    FILE *out = fopen("collisions.dat", "w");
+    if (out == NULL){
+        perror("collisions.dat");
+        return 1;
+    }
+    int failed = fprintf(out, "n universal fks_first fks_retries fks_final\n") < 0;
+    for (uint32_t n = 10000; n<=100000 && !failed; n+=10000){
+        failed = exp3_build(out, n);
+    }
+    if (fclose(out) != 0) failed = 1;
+    if (failed) fputs("Ошибка эксперимента с коллизиями\n", stderr);
+    return failed;
 }

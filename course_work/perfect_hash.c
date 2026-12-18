@@ -168,3 +168,50 @@ void perfect_hash_destroy(PerfectHashTable *table){
     free(table->buckets);
     *table = (PerfectHashTable){0};
 }
+// Повторяет размещение во вторичной таблице до первой успешной попытки.
+static void count_bucket_retries(const uint32_t *keys, size_t k, uint32_t p,
+                                 bool *used, size_t *retries){
+    size_t count = k * k;
+    while (1){
+        for (size_t i = 0; i<count; i++) used[i] = false;
+        uint32_t a, b;
+        hash_choose_parameters(&a, &b, p);
+        size_t i = 0;
+        for (; i<k; i++){
+            size_t slot = universal_hash_index(keys[i], a, b, p, count);
+            if (used[slot]) break;
+            used[slot] = true;
+        }
+        if (i == k) return;
+        (*retries)++;
+    }
+}
+
+// Для различных ключей из [0, p) моделирует построение без хранения готовой таблицы.
+bool perfect_hash_count_collisions(uint32_t *keys, size_t n, uint32_t p,
+                                   size_t *first, size_t *retries){
+    if (n == 0 || n > p || n > SIZE_MAX / 4) return false;
+    size_t *sizes = calloc(n, sizeof *sizes);
+    size_t *offsets = calloc(n, sizeof *offsets);
+    size_t *next = calloc(n, sizeof *next);
+    uint32_t *grouped = calloc(n, sizeof *grouped);
+    bool *used = calloc(4 * n, sizeof *used);
+    bool ok = sizes && offsets && next && grouped && used;
+    if (ok){
+        uint32_t a, b;
+        perfect_hash_choose_first_level(keys, n, &a, &b, p, sizes);
+        perfect_hash_group_keys(keys, n, a, b, p, sizes, offsets, next, grouped);
+        *first = *retries = 0;
+        for (size_t i = 0; i<n; i++){
+            if (sizes[i] == 0) continue;
+            *first += sizes[i] - 1;
+            count_bucket_retries(grouped + offsets[i], sizes[i], p, used, retries);
+        }
+    }
+    free(used);
+    free(grouped);
+    free(next);
+    free(offsets);
+    free(sizes);
+    return ok;
+}
